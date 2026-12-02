@@ -97,8 +97,6 @@
   window.addEventListener('message', function (e) {
     if (!/^https:\/\/([a-z0-9-]+[.-])?script\.googleusercontent\.com$/.test(e.origin) || !e.data || !e.data.radarFP) return;
     var m = e.data;
-    if (m.radarFP === 'pret') { signale = true; montrer(); return; }
-    if (m.radarFP === 'vivant') { vivant = true; return; }
     if (m.radarFP === 'vibrer') { try { if (navigator.vibrate) navigator.vibrate(12); else haptique(); } catch (err) { /* rien */ } return; }
     if (m.radarFP !== 'partager' || !/^data:image\/png;base64,/.test(m.image || '')) return;
     e.source.postMessage({ radarFP: 'recu' }, e.origin);
@@ -107,34 +105,68 @@
     // Le partage direct marche si le téléphone garde l'appui de l'appli ; sinon, l'aperçu avec un gros bouton « Partager »
     partagerFichier().catch(function (err) { if (!err || err.name !== 'AbortError') montrer(m.image); });
   });
-  // Écran de chargement (02/12/2026, Nelson : « plutôt qu'un écran blanc, un écran en cours de chargement », les commerciaux quittaient).
-  // L'appli Google pèse ~300 Ko : en 4G faible, plusieurs secondes avant qu'elle s'affiche. Logo + barre jusqu'au message « prête ».
+  // Écran de chargement (02/12/2026, Nelson : « plutôt qu'un écran blanc, un écran en cours de chargement », les gens quittaient).
+  // Logo + barre jusqu'à ce que l'appli dise « prête » (message radarFP 'pret').
+  // ⚡ CHARGEMENT FIGÉ (vu le 02/12 dans Chrome : rien ne se charge, alors qu'un 2e essai s'ouvre en 2 s ; Nelson : « 10 s c'est beaucoup
+  // trop long ») : au bout de 3 s sans page Google arrivée, un 2e chargement part EN PARALLÈLE (le 1er n'est pas coupé, un réseau
+  // simplement lent n'est pas pénalisé), puis un 3e à 6 s si besoin ; le premier prêt gagne, les autres sont retirés.
   var ADRESSE = 'https://script.google.com/macros/s/AKfycbz3r0IPDcPdX0QOnucQtkHQ3Xbhr0CT9mp6FZEEl4Y_xtG08RLjdDpvE3po2RNDij_d/exec?app=equipe';
-  var cadre = document.getElementById('appli'), ecran = document.getElementById('chargement');
-  var pret = false, signale = false, vivant = false, chronoLent = null, chronoSecours = null, chronoVie = null, cacheDepuis = 0;
-  var arrive = false, relanceFaite = false, chronoRelance = null;
-  function montrer() {
-    if (pret) return;
-    pret = true; clearTimeout(chronoLent); clearTimeout(chronoSecours);
-    cadre.classList.add('pret'); ecran.classList.add('fini'); ecran.classList.remove('lent');
+  var ecran = document.getElementById('chargement'), cadres = [], cadre = null;
+  var pret = false, signale = false, vivant = false, chronoLent = null, chronoSecours = null, chronoVie = null, chronoRelance = null, cacheDepuis = 0, renforts = 0;
+  function brancher(f) {
+    f.addEventListener('load', function () {
+      f.arrive = true;
+      if (pret) return;
+      // Ancienne version de l'appli (sans le message « prête ») : on l'affiche quand même peu après la fin du chargement du cadre
+      clearTimeout(chronoSecours); chronoSecours = setTimeout(function () { montrer(f); }, signale ? 8000 : 2500);
+    });
+    cadres.push(f);
+    return f;
+  }
+  function nouveauCadre() {
+    var f = document.createElement('iframe');
+    f.title = 'Le Radar'; f.setAttribute('allow', 'clipboard-write; web-share');
+    f.src = ADRESSE + '&r=' + Date.now();
+    document.body.insertBefore(f, ecran.nextSibling);
+    return brancher(f);
+  }
+  function montrer(f) {
+    if (pret || !f) return;
+    pret = true; cadre = f; clearTimeout(chronoLent); clearTimeout(chronoSecours); clearTimeout(chronoRelance);
+    f.classList.add('pret'); ecran.classList.add('fini'); ecran.classList.remove('lent');
+    cadres.filter(function (x) { return x !== f; }).forEach(function (x) { x.remove(); }); // les chargements en double s'arrêtent
+    cadres = [f];
+  }
+  function renfort() {
+    if (pret || renforts >= 2 || cadres.some(function (x) { return x.arrive; })) return;
+    renforts++; nouveauCadre();
+    chronoRelance = setTimeout(renfort, 3000);
   }
   function attendre() {
-    pret = false; clearTimeout(chronoLent); clearTimeout(chronoSecours);
-    cadre.classList.remove('pret'); ecran.classList.remove('fini', 'lent');
+    pret = false; cadre = null; renforts = 0; clearTimeout(chronoLent); clearTimeout(chronoSecours); clearTimeout(chronoRelance);
+    ecran.classList.remove('fini', 'lent');
     chronoLent = setTimeout(function () { if (!pret) ecran.classList.add('lent'); }, 12000);
-    // 🔁 Chargement figé (vu le 02/12/2026 dans Chrome : rien ne se charge, alors qu'un 2e essai s'ouvre en 2 s) : si la page Google n'est
-    // toujours pas arrivée au bout de 10 s, on relance tout seul, une fois ; ensuite le bouton Réessayer reste là
-    arrive = false; clearTimeout(chronoRelance);
-    chronoRelance = setTimeout(function () { if (!pret && !arrive && !relanceFaite) { relanceFaite = true; recharger(); } }, 10000);
+    chronoRelance = setTimeout(renfort, 3000);
   }
-  function recharger() { attendre(); cadre.src = ADRESSE + '&r=' + Date.now(); }
+  function recharger() { cadres.forEach(function (x) { x.remove(); }); cadres = []; attendre(); nouveauCadre(); }
   document.getElementById('reessayer').onclick = recharger;
+  brancher(document.getElementById('appli'));
   attendre();
-  // Ancienne version de l'appli (sans le message « prête ») : on l'affiche quand même peu après la fin du chargement du cadre
-  cadre.addEventListener('load', function () { arrive = true; clearTimeout(chronoSecours); chronoSecours = setTimeout(montrer, signale ? 8000 : 2500); });
-  // Retour sur l'appli : si iOS a vidé le cadre (page blanche figée), l'appli ne répond plus « vivant » : on la recharge
+  // Le cadre qui a envoyé le message (l'appli est dans un cadre Google, lui-même dans notre cadre)
+  function cadreDe(source) {
+    for (var i = 0; i < cadres.length; i++) {
+      try { var w = source; for (var k = 0; k < 6 && w && w !== cadres[i].contentWindow; k++) w = w.parent; if (w === cadres[i].contentWindow) return cadres[i]; } catch (err) { /* rien */ }
+    }
+    return null;
+  }
+  window.addEventListener('message', function (e) {
+    if (!/^https:\/\/([a-z0-9-]+[.-])?script\.googleusercontent\.com$/.test(e.origin) || !e.data || !e.data.radarFP) return;
+    if (e.data.radarFP === 'pret') { signale = true; montrer(cadreDe(e.source) || cadres[0]); }
+    if (e.data.radarFP === 'vivant') vivant = true;
+  });
+  // Retour sur l'appli après un moment : si iOS a vidé le cadre (page blanche figée), l'appli ne répond plus « vivant » : on la recharge
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { cacheDepuis = Date.now(); vivant = false; return; }
+    if (document.hidden) { cacheDepuis = Date.now(); vivant = false; return; } // « vivant » remis à zéro ici : l'appli répond à son retour
     if (!pret) { if (cacheDepuis && Date.now() - cacheDepuis > 20000) recharger(); return; }
     if (!signale || !cacheDepuis || Date.now() - cacheDepuis < 60000) return;
     clearTimeout(chronoVie);
