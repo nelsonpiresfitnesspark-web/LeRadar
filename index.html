@@ -49,6 +49,7 @@
   var ADRESSE = 'https://script.google.com/macros/s/AKfycbz3r0IPDcPdX0QOnucQtkHQ3Xbhr0CT9mp6FZEEl4Y_xtG08RLjdDpvE3po2RNDij_d/exec';
   var cadre = document.getElementById('appli'), ecran = document.getElementById('chargement');
   var pret = false, signale = false, vivant = false, chronoLent = null, chronoSecours = null, chronoVie = null, cacheDepuis = 0;
+  var arrive = false, relanceFaite = false, chronoRelance = null;
   function montrer() {
     if (pret) return;
     pret = true; clearTimeout(chronoLent); clearTimeout(chronoSecours);
@@ -58,12 +59,16 @@
     pret = false; clearTimeout(chronoLent); clearTimeout(chronoSecours);
     cadre.classList.remove('pret'); ecran.classList.remove('fini', 'lent');
     chronoLent = setTimeout(function () { if (!pret) ecran.classList.add('lent'); }, 12000);
+    // 🔁 Chargement figé (vu le 02/12/2026 dans Chrome : rien ne se charge, alors qu'un 2e essai s'ouvre en 2 s) : si la page Google n'est
+    // toujours pas arrivée au bout de 10 s, on relance tout seul, une fois ; ensuite le bouton Réessayer reste là
+    arrive = false; clearTimeout(chronoRelance);
+    chronoRelance = setTimeout(function () { if (!pret && !arrive && !relanceFaite) { relanceFaite = true; recharger(); } }, 10000);
   }
   function recharger() { attendre(); cadre.src = ADRESSE + '?r=' + Date.now(); }
   document.getElementById('reessayer').onclick = recharger;
   attendre();
   // Ancienne version de l'appli (sans le message « prête ») : on l'affiche quand même peu après la fin du chargement du cadre
-  cadre.addEventListener('load', function () { clearTimeout(chronoSecours); chronoSecours = setTimeout(montrer, signale ? 8000 : 2500); });
+  cadre.addEventListener('load', function () { arrive = true; clearTimeout(chronoSecours); chronoSecours = setTimeout(montrer, signale ? 8000 : 2500); });
   window.addEventListener('message', function (e) {
     if (!/^https:\/\/([a-z0-9-]+[.-])?script\.googleusercontent\.com$/.test(e.origin) || !e.data || !e.data.radarFP) return;
     if (e.data.radarFP === 'pret') { signale = true; montrer(); }
