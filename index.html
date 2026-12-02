@@ -14,12 +14,69 @@
 <link rel="icon" type="image/png" href="icone-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <style>
-  html, body { margin: 0; height: 100%; background: #3f444d; overflow: hidden; }
-  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: -apple-system, Helvetica, Arial, sans-serif; }
+  /* Le cadre reste invisible tant que l'appli n'a pas dit « prête » : plus d'écran blanc pendant le chargement (02/12/2026) */
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  iframe.pret { opacity: 1; pointer-events: auto; }
+  #chargement { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff; text-align: center; padding: 16px; box-sizing: border-box; transition: opacity .25s; }
+  #chargement.fini { opacity: 0; pointer-events: none; }
+  #chargement img { width: 96px; height: 96px; border-radius: 22px; }
+  #chargement .titre { font-size: 22px; font-weight: 800; color: #ffd100; }
+  #chargement .texte { font-size: 15px; color: #d4d4d4; min-height: 20px; }
+  .barre { width: 200px; height: 6px; border-radius: 3px; background: #262626; overflow: hidden; }
+  .barre i { display: block; width: 40%; height: 100%; border-radius: 3px; background: #ffd100; animation: va 1.1s ease-in-out infinite; }
+  @keyframes va { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+  #lent { display: none; max-width: 300px; }
+  #chargement.lent #lent { display: block; }
+  #lent p { font-size: 14px; color: #a3a3a3; margin: 4px 0 12px; line-height: 1.45; }
+  #lent button { font-size: 17px; font-weight: 800; padding: 13px 26px; border-radius: 14px; border: 0; background: #ffd100; color: #000; }
 </style>
 </head>
 <body>
-<iframe src="https://script.google.com/macros/s/AKfycbz3r0IPDcPdX0QOnucQtkHQ3Xbhr0CT9mp6FZEEl4Y_xtG08RLjdDpvE3po2RNDij_d/exec"
+<div id="chargement">
+  <img src="icone-192.png" alt="">
+  <div class="titre">Le Radar</div>
+  <div class="barre"><i></i></div>
+  <div class="texte">Chargement…</div>
+  <div id="lent"><p>Le réseau est lent, ça arrive. Si rien ne bouge, appuie sur Réessayer.</p><button id="reessayer">Réessayer</button></div>
+</div>
+<iframe id="appli" src="https://script.google.com/macros/s/AKfycbz3r0IPDcPdX0QOnucQtkHQ3Xbhr0CT9mp6FZEEl4Y_xtG08RLjdDpvE3po2RNDij_d/exec"
         title="Le Radar" allow="clipboard-write"></iframe>
+<script>
+  // Écran de chargement (02/12/2026, Nelson : « plutôt qu'un écran blanc, un écran en cours de chargement »).
+  // L'appli Google pèse ~530 Ko : sur un téléphone en 4G faible, il faut plusieurs secondes avant qu'elle s'affiche.
+  // On montre le logo et une barre qui bouge jusqu'à ce que l'appli dise « prête » (message radarFP 'pret').
+  var ADRESSE = 'https://script.google.com/macros/s/AKfycbz3r0IPDcPdX0QOnucQtkHQ3Xbhr0CT9mp6FZEEl4Y_xtG08RLjdDpvE3po2RNDij_d/exec';
+  var cadre = document.getElementById('appli'), ecran = document.getElementById('chargement');
+  var pret = false, signale = false, vivant = false, chronoLent = null, chronoSecours = null, chronoVie = null, cacheDepuis = 0;
+  function montrer() {
+    if (pret) return;
+    pret = true; clearTimeout(chronoLent); clearTimeout(chronoSecours);
+    cadre.classList.add('pret'); ecran.classList.add('fini'); ecran.classList.remove('lent');
+  }
+  function attendre() {
+    pret = false; clearTimeout(chronoLent); clearTimeout(chronoSecours);
+    cadre.classList.remove('pret'); ecran.classList.remove('fini', 'lent');
+    chronoLent = setTimeout(function () { if (!pret) ecran.classList.add('lent'); }, 12000);
+  }
+  function recharger() { attendre(); cadre.src = ADRESSE + '?r=' + Date.now(); }
+  document.getElementById('reessayer').onclick = recharger;
+  attendre();
+  // Ancienne version de l'appli (sans le message « prête ») : on l'affiche quand même peu après la fin du chargement du cadre
+  cadre.addEventListener('load', function () { clearTimeout(chronoSecours); chronoSecours = setTimeout(montrer, signale ? 8000 : 2500); });
+  window.addEventListener('message', function (e) {
+    if (!/^https:\/\/([a-z0-9-]+[.-])?script\.googleusercontent\.com$/.test(e.origin) || !e.data || !e.data.radarFP) return;
+    if (e.data.radarFP === 'pret') { signale = true; montrer(); }
+    if (e.data.radarFP === 'vivant') vivant = true;
+  });
+  // Retour sur l'appli après un moment : si iOS a vidé le cadre (page blanche figée), l'appli ne répond plus « vivant » : on la recharge
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { cacheDepuis = Date.now(); vivant = false; return; } // « vivant » remis à zéro ici : l'appli répond à son retour
+    if (!pret) { if (cacheDepuis && Date.now() - cacheDepuis > 20000) recharger(); return; }
+    if (!signale || !cacheDepuis || Date.now() - cacheDepuis < 60000) return;
+    clearTimeout(chronoVie);
+    chronoVie = setTimeout(function () { if (!vivant && !document.hidden) recharger(); }, 5000);
+  });
+</script>
 </body>
 </html>
